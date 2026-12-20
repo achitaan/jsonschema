@@ -232,10 +232,8 @@ def contains_draft6_draft7(validator, contains, instance, schema):
     if not validator.is_type(instance, "array"):
         return
 
-    if not any(
-        validator.evolve(schema=contains).is_valid(element)
-        for element in instance
-    ):
+    contains_validator = validator._evolve_for_subschema(contains)
+    if not any(contains_validator.is_valid(element) for element in instance):
         yield ValidationError(
             f"None of {instance!r} are valid under the given schema",
         )
@@ -296,42 +294,26 @@ def find_evaluated_item_indexes_by_schema(validator, instance, schema):
             return list(range(len(instance)))
         evaluated_indexes += list(range(len(schema["items"])))
 
-    if "if" in schema:
-        if validator.evolve(schema=schema["if"]).is_valid(instance):
-            evaluated_indexes += find_evaluated_item_indexes_by_schema(
-                validator,
-                instance,
-                schema["if"],
-            )
-            if "then" in schema:
-                evaluated_indexes += find_evaluated_item_indexes_by_schema(
-                    validator,
-                    instance,
-                    schema["then"],
-                )
-        elif "else" in schema:
-            evaluated_indexes += find_evaluated_item_indexes_by_schema(
-                validator,
-                instance,
-                schema["else"],
-            )
+    for child in _utils.evaluated_conditionals(validator, instance, schema):
+        evaluated_indexes += find_evaluated_item_indexes_by_schema(
+            child,
+            instance,
+            child.schema,
+        )
 
     for keyword in ["contains", "unevaluatedItems"]:
         if keyword in schema:
+            child = validator._evolve_for_subschema(schema[keyword])
             for k, v in enumerate(instance):
-                if validator.evolve(schema=schema[keyword]).is_valid(v):
+                if child.is_valid(v):
                     evaluated_indexes.append(k)
 
-    for keyword in ["allOf", "oneOf", "anyOf"]:
-        if keyword in schema:
-            for subschema in schema[keyword]:
-                errs = next(validator.descend(instance, subschema), None)
-                if errs is None:
-                    evaluated_indexes += find_evaluated_item_indexes_by_schema(
-                        validator,
-                        instance,
-                        subschema,
-                    )
+    for child in _utils.valid_subschemas(validator, instance, schema):
+        evaluated_indexes += find_evaluated_item_indexes_by_schema(
+            child,
+            instance,
+            child.schema,
+        )
 
     return evaluated_indexes
 
@@ -410,41 +392,24 @@ def find_evaluated_property_keys_by_schema(validator, instance, schema):
             if property not in instance:
                 continue
             evaluated_keys += find_evaluated_property_keys_by_schema(
-                validator,
+                validator._evolve_for_subschema(subschema),
                 instance,
                 subschema,
             )
 
-    for keyword in ["allOf", "oneOf", "anyOf"]:
-        if keyword in schema:
-            for subschema in schema[keyword]:
-                errs = next(validator.descend(instance, subschema), None)
-                if errs is None:
-                    evaluated_keys += find_evaluated_property_keys_by_schema(
-                        validator,
-                        instance,
-                        subschema,
-                    )
+    for child in _utils.valid_subschemas(validator, instance, schema):
+        evaluated_keys += find_evaluated_property_keys_by_schema(
+            child,
+            instance,
+            child.schema,
+        )
 
-    if "if" in schema:
-        if validator.evolve(schema=schema["if"]).is_valid(instance):
-            evaluated_keys += find_evaluated_property_keys_by_schema(
-                validator,
-                instance,
-                schema["if"],
-            )
-            if "then" in schema:
-                evaluated_keys += find_evaluated_property_keys_by_schema(
-                    validator,
-                    instance,
-                    schema["then"],
-                )
-        elif "else" in schema:
-            evaluated_keys += find_evaluated_property_keys_by_schema(
-                validator,
-                instance,
-                schema["else"],
-            )
+    for child in _utils.evaluated_conditionals(validator, instance, schema):
+        evaluated_keys += find_evaluated_property_keys_by_schema(
+            child,
+            instance,
+            child.schema,
+        )
 
     return evaluated_keys
 

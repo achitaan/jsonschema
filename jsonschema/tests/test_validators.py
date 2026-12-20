@@ -2342,6 +2342,80 @@ class TestThreading(TestCase):
 
 
 class TestReferencing(TestCase):
+    def test_subschema_base_uri(self):
+        for Validator in (
+            validators.Draft4Validator,
+            validators.Draft6Validator,
+            validators.Draft7Validator,
+            validators.Draft201909Validator,
+            validators.Draft202012Validator,
+        ):
+            draft4 = Validator is validators.Draft4Validator
+            id_keyword = "id" if draft4 else "$id"
+            # In older drafts a sibling of $ref would be ignored.
+            child = {
+                id_keyword: "child/",
+                "definitions": {"x": {"type": "integer"}},
+                "allOf": [{"$ref": "#/definitions/x"}],
+            }
+            for keyword, value, valid, invalid in (
+                ("contains", child, [1], ["s"]),
+                ("not", child, "s", 1),
+                ("oneOf", [{}, child], "s", 1),
+                ("if", child, "s", 1),
+                ("unevaluatedItems", child, [1], ["s"]),
+            ):
+                if keyword not in Validator.VALIDATORS:
+                    continue
+                schema = {
+                    id_keyword: "https://example.com/root/",
+                    "definitions": {"x": {"type": "string"}},
+                    keyword: value,
+                }
+                if keyword == "if":
+                    schema["then"] = False
+                with self.subTest(Validator=Validator, keyword=keyword):
+                    validator = Validator(schema)
+                    self.assertTrue(validator.is_valid(valid))
+                    self.assertFalse(validator.is_valid(invalid))
+
+    def test_evaluated_subschema_base_uri(self):
+        for Validator, items, ref in (
+            (validators.Draft201909Validator, "items", "$ref"),
+            (validators.Draft202012Validator, "prefixItems", "$ref"),
+            (validators.Draft202012Validator, "prefixItems", "$dynamicRef"),
+        ):
+            for keyword, instance, target in (
+                ("unevaluatedItems", [1], {items: [True]}),
+                ("unevaluatedProperties", {"x": 1}, {"properties": {"x": {}}}),
+            ):
+                child = {
+                    "$id": "child/",
+                    "$defs": {"x": target},
+                    ref: "#/$defs/x",
+                }
+                branches = [
+                    {"allOf": [child]},
+                    {"anyOf": [child]},
+                    {"oneOf": [child]},
+                    {"if": child},
+                    {"if": True, "then": child},
+                    {"if": False, "else": child},
+                ]
+                if keyword == "unevaluatedProperties":
+                    branches.append({"dependentSchemas": {"x": child}})
+                else:
+                    branches.append({"contains": child})
+                for branch in branches:
+                    schema = {
+                        "$id": "https://example.com/root/",
+                        "$defs": {"x": False},
+                        keyword: False,
+                        **branch,
+                    }
+                    with self.subTest(schema=schema, Validator=Validator):
+                        self.assertTrue(Validator(schema).is_valid(instance))
+
     def test_registry_with_retrieve(self):
         def retrieve(uri):
             return DRAFT202012.create_resource({"type": "integer"})

@@ -396,6 +396,15 @@ def create(
                         error.schema_path.appendleft(k)
                     yield error
 
+        def _evolve_for_subschema(self, schema, resolver=None):
+            if self._ref_resolver is not None:
+                return self.evolve(schema=schema)
+            if resolver is None:
+                resolver = self._resolver.in_subresource(
+                    specification.create_resource(schema),
+                )
+            return self.evolve(schema=schema, _resolver=resolver)
+
         def descend(
             self,
             instance,
@@ -418,15 +427,7 @@ def create(
                 )
                 return
 
-            if self._ref_resolver is not None:
-                evolved = self.evolve(schema=schema)
-            else:
-                if resolver is None:
-                    resolver = self._resolver.in_subresource(
-                        specification.create_resource(schema),
-                    )
-                evolved = self.evolve(schema=schema, _resolver=resolver)
-
+            evolved = self._evolve_for_subschema(schema, resolver)
             for k, v in applicable_validators(schema):
                 validator = evolved.VALIDATORS.get(k)
                 if validator is None:
